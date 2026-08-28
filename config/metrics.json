@@ -1,0 +1,189 @@
+{
+  "version": 1,
+  "notes": [
+    "Cadence is per metric, modeled on how the real device or workflow actually samples.",
+    "cadence.type = interval  -> fixed sampling, e.g. a CGM or a monitor.",
+    "cadence.type = episodic  -> a person taking a reading at roughly these local hours.",
+    "cadence.type = daily     -> one summary or reading per day.",
+    "adherence   = probability a scheduled reading actually materializes.",
+    "gaps        = device offline windows (charging, sensor change, not worn).",
+    "duty_cycle  = device worn days_on out of every days_on+days_off days.",
+    "cohorts     = which patient cohorts carry this metric; ['*'] means everyone."
+  ],
+  "cohort_prevalence": {
+    "healthy": 0.28,
+    "hypertension": 0.24,
+    "t2_diabetes": 0.22,
+    "t1_diabetes": 0.08,
+    "chf_remote_monitored": 0.12,
+    "copd": 0.06
+  },
+  "metrics": {
+    "cgm_glucose": {
+      "enabled": true,
+      "model": "glucose",
+      "label": "Glucose, continuous monitor",
+      "category": "laboratory",
+      "code": { "code": "2339-0", "display": "Glucose [Mass/volume] in Blood" },
+      "unit": { "text": "mg/dL", "code": "mg/dL" },
+      "cohorts": ["t1_diabetes", "t2_diabetes"],
+      "cadence": { "type": "interval", "seconds": 300 },
+      "adherence": 0.985,
+      "gaps": { "starts_per_30d": 2.0, "duration_hours": [1.5, 10.0] },
+      "decimals": 0,
+      "reference_range": { "low": 70, "high": 180 },
+      "cadence_note": "Dexcom G6/G7 and FreeStyle Libre 3 publish one reading every 5 minutes (300 s). Libre 2 historical data is every 15 minutes. Nothing samples glucose every 15 seconds; set seconds:15 here if you want that volume anyway."
+    },
+    "glucose_fingerstick": {
+      "enabled": true,
+      "model": "glucose",
+      "label": "Glucose, capillary by glucometer",
+      "category": "laboratory",
+      "code": { "code": "41653-7", "display": "Glucose [Mass/volume] in Capillary blood by Glucometer" },
+      "unit": { "text": "mg/dL", "code": "mg/dL" },
+      "cohorts": ["t1_diabetes", "t2_diabetes"],
+      "cadence": { "type": "episodic", "at_hours": [7, 12, 18, 22], "jitter_minutes": 50 },
+      "adherence": 0.72,
+      "decimals": 0,
+      "reference_range": { "low": 70, "high": 180 },
+      "cadence_note": "Self-monitoring: 1-2x/day for type 2 on oral agents, 4+ for type 1 or insulin-managed. Adherence is deliberately imperfect."
+    },
+    "blood_pressure_home": {
+      "enabled": true,
+      "model": "blood_pressure",
+      "label": "Blood pressure, home cuff",
+      "category": "vital-signs",
+      "code": { "code": "85354-9", "display": "Blood pressure panel with all children optional" },
+      "components": [
+        { "code": "8480-6", "display": "Systolic blood pressure", "unit": { "text": "mmHg", "code": "mm[Hg]" }, "reference_range": { "low": 90, "high": 130 } },
+        { "code": "8462-4", "display": "Diastolic blood pressure", "unit": { "text": "mmHg", "code": "mm[Hg]" }, "reference_range": { "low": 60, "high": 80 } }
+      ],
+      "cohorts": ["hypertension", "t2_diabetes", "chf_remote_monitored", "healthy"],
+      "cadence": { "type": "episodic", "at_hours": [7, 20], "jitter_minutes": 75 },
+      "adherence": 0.68,
+      "decimals": 0,
+      "cadence_note": "Home BP telemonitoring protocols ask for morning and evening readings. Real-world adherence drifts well below 100%."
+    },
+    "blood_pressure_ambulatory": {
+      "enabled": true,
+      "model": "blood_pressure",
+      "label": "Blood pressure, ambulatory monitor",
+      "category": "vital-signs",
+      "code": { "code": "85354-9", "display": "Blood pressure panel with all children optional" },
+      "components": [
+        { "code": "8480-6", "display": "Systolic blood pressure", "unit": { "text": "mmHg", "code": "mm[Hg]" }, "reference_range": { "low": 90, "high": 130 } },
+        { "code": "8462-4", "display": "Diastolic blood pressure", "unit": { "text": "mmHg", "code": "mm[Hg]" }, "reference_range": { "low": 60, "high": 80 } }
+      ],
+      "cohorts": ["chf_remote_monitored", "hypertension"],
+      "cadence": { "type": "interval", "seconds": 300, "duty_cycle": { "days_on": 2, "days_off": 26 } },
+      "adherence": 0.94,
+      "decimals": 0,
+      "cadence_note": "This is the 5-minute cadence you asked for. Clinical ABPM is normally 15-30 min awake / 30-60 min asleep and is worn 24-48 h at a time, which is what duty_cycle models. Drop duty_cycle for a continuous 5-minute stream."
+    },
+    "heart_rate": {
+      "enabled": true,
+      "model": "heart_rate",
+      "label": "Heart rate, wearable",
+      "category": "vital-signs",
+      "code": { "code": "8867-4", "display": "Heart rate" },
+      "unit": { "text": "beats/minute", "code": "/min" },
+      "cohorts": ["*"],
+      "cadence": { "type": "interval", "seconds": 900 },
+      "adherence": 0.95,
+      "gaps": { "starts_per_30d": 6.0, "duration_hours": [0.75, 4.0] },
+      "decimals": 0,
+      "reference_range": { "low": 50, "high": 100 },
+      "cadence_note": "Consumer wearables surface a resting/average HR every 5-15 min. Hospital telemetry is beat-to-beat; set seconds:1 for that and expect ~7.8M rows per patient per 90 days."
+    },
+    "spo2_continuous": {
+      "enabled": true,
+      "model": "spo2",
+      "label": "Oxygen saturation, continuous",
+      "category": "vital-signs",
+      "code": { "code": "59408-5", "display": "Oxygen saturation in Arterial blood by Pulse oximetry" },
+      "unit": { "text": "%", "code": "%" },
+      "cohorts": ["copd", "chf_remote_monitored"],
+      "cadence": { "type": "interval", "seconds": 1800, "active_hours": [0, 24] },
+      "adherence": 0.9,
+      "gaps": { "starts_per_30d": 4.0, "duration_hours": [2.0, 12.0] },
+      "decimals": 0,
+      "reference_range": { "low": 92, "high": 100 }
+    },
+    "spo2_spot": {
+      "enabled": true,
+      "model": "spo2",
+      "label": "Oxygen saturation, spot check",
+      "category": "vital-signs",
+      "code": { "code": "59408-5", "display": "Oxygen saturation in Arterial blood by Pulse oximetry" },
+      "unit": { "text": "%", "code": "%" },
+      "cohorts": ["*"],
+      "cadence": { "type": "daily", "at_hour": 8, "jitter_minutes": 90 },
+      "adherence": 0.55,
+      "decimals": 0,
+      "reference_range": { "low": 92, "high": 100 }
+    },
+    "respiratory_rate": {
+      "enabled": true,
+      "model": "respiratory_rate",
+      "label": "Respiratory rate",
+      "category": "vital-signs",
+      "code": { "code": "9279-1", "display": "Respiratory rate" },
+      "unit": { "text": "breaths/minute", "code": "/min" },
+      "cohorts": ["copd", "chf_remote_monitored"],
+      "cadence": { "type": "episodic", "at_hours": [8, 21], "jitter_minutes": 60 },
+      "adherence": 0.8,
+      "decimals": 0,
+      "reference_range": { "low": 12, "high": 20 }
+    },
+    "body_temperature": {
+      "enabled": true,
+      "model": "body_temperature",
+      "label": "Body temperature",
+      "category": "vital-signs",
+      "code": { "code": "8310-5", "display": "Body temperature" },
+      "unit": { "text": "Cel", "code": "Cel" },
+      "cohorts": ["*"],
+      "cadence": { "type": "episodic", "at_hours": [8, 20], "jitter_minutes": 60 },
+      "adherence": 0.45,
+      "decimals": 1,
+      "reference_range": { "low": 36.1, "high": 37.8 }
+    },
+    "body_weight": {
+      "enabled": true,
+      "model": "body_weight",
+      "label": "Body weight",
+      "category": "vital-signs",
+      "code": { "code": "29463-7", "display": "Body weight" },
+      "unit": { "text": "kg", "code": "kg" },
+      "cohorts": ["*"],
+      "cadence": { "type": "daily", "at_hour": 7, "jitter_minutes": 45 },
+      "adherence": 0.62,
+      "decimals": 1,
+      "cadence_note": "Connected scale. CHF remote-monitoring programs push for daily weights; everyone else is spottier."
+    },
+    "steps_daily": {
+      "enabled": true,
+      "model": "steps",
+      "label": "Steps in 24 hours",
+      "category": "activity",
+      "code": { "code": "41950-7", "display": "Number of steps in 24 hour Measured" },
+      "unit": { "text": "steps", "code": "{steps}" },
+      "cohorts": ["*"],
+      "cadence": { "type": "daily", "at_hour": 23, "jitter_minutes": 20 },
+      "adherence": 0.93,
+      "decimals": 0
+    },
+    "sleep_duration": {
+      "enabled": true,
+      "model": "sleep_duration",
+      "label": "Sleep duration",
+      "category": "activity",
+      "code": { "code": "93832-4", "display": "Sleep duration" },
+      "unit": { "text": "h", "code": "h" },
+      "cohorts": ["*"],
+      "cadence": { "type": "daily", "at_hour": 8, "jitter_minutes": 40 },
+      "adherence": 0.88,
+      "decimals": 2
+    }
+  }
+}

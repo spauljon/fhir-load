@@ -1,0 +1,22 @@
+{
+  "name": "fhir-load",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Generates longitudinal synthetic FHIR R4 data and loads it into a FHIR server.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "generate": "node scripts/run.mjs src/cli/generate.ts",
+    "estimate": "node scripts/run.mjs src/cli/generate.ts --estimate",
+    "load": "node scripts/run.mjs src/cli/load.ts",
+    "validate": "node scripts/run.mjs src/cli/validate.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run estimate"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
+  }
+}

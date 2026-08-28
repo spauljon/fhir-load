@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+/**
+ * Generate longitudinal synthetic FHIR data.
+ *
+ *   node src/cli/generate.ts --estimate
+ *   node src/cli/generate.ts
+ */
+import { parseArgs } from "node:util";
+import { resolve } from "node:path";
+
+import { ConfigError, loadConfig, startDateMs, windowLabel, type AppConfig } from "../config.ts";
+import { formatIsoDate, parseIsoDate } from "../dates.ts";
+import { loadMetricsDocument, MetricsConfigError } from "../metrics.ts";
+import {
+  CONFIRM_THRESHOLD,
+  estimate,
+  generate,
+  type Estimate,
+  type GenerateOptions,
+} from "../generate.ts";
+import { confirm } from "./prompt.ts";
+
+const OPTIONS = {
+  estimate: { type: "boolean", default: false },
+  patients: { type: "string" },
+  days: { type: "string" },
+  "end-date": { type: "string" },
+  seed: { type: "string" },
+  out: { type: "string" },
+  metrics: { type: "string" },
+  budget: { type: "string" },
+  "no-gzip": { type: "boolean", default: false },
+  quiet: { type: "boolean", default: false },
+  yes: { type: "boolean", short: "y", default: false },
+  help: { type: "boolean", short: "h", default: false },
+} as const;
+
+const USAGE = `Generate longitudinal synthetic FHIR R4 data.
+
+  node src/cli/generate.ts [options]
+  npm run generate -- [options]
+
+Options:
+  --estimate          print the projected volume and exit
+  --patients <n>      override GEN_PATIENT_COUNT
+  --days <n>          override GEN_DAYS
+  --end-date <date>   override GEN_END_DATE (YYYY-MM-DD)
+  --seed <n>          override GEN_SEED
+  --out <dir>         override GEN_OUTPUT_DIR
+  --metrics <file>    override GEN_METRICS_CONFIG
+  --budget <n>        override GEN_MAX_OBSERVATIONS; refuse to exceed it
+  --no-gzip           write plain .ndjson
+  --quiet             suppress per-patient progress
+  -y, --yes           skip the confirmation prompt for large volumes
+  -h, --help          show this message
+`;
+
+function readInteger(raw: string | undefined, flag: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value)) throw new ConfigError(`${flag} must be an integer, got ${JSON.stringify(raw)}`);
+  return value;
+}
+
+function applyOverrides(config: AppConfig, values: Record<string, unknown>): void {
+  const { generation } = config;
+  const patients = readInteger(values["patients"] as string | undefined, "--patients");
+  if (patients !== undefined) generation.patientCount = patients;
+  const days = readInteger(values["days"] as string | undefined, "--days");
+  if (days !== undefined) generation.days = days;
+  const seed = readInteger(values["seed"] as string | undefined, "--seed");
+  if (seed !== undefined) generation.seed = seed;
+  const endDate = values["end-date"] as string | undefined;
+  if (endDate !== undefined) generation.endDateMs = parseIsoDate(endDate);
+  const out = values["out"] as string | undefined;
+  if (out !== undefined) generation.outputDir = resolve(process.cwd(), out);
+  const metrics = values["metrics"] as string | undefined;
+  if (metrics !== undefined) generation.metricsConfig = resolve(process.cwd(), metrics);
+  const budget = readInteger(values["budget"] as string | undefined, "--budget");
+  if (budget !== undefined) generation.maxObservations = budget;
+  if (values["no-gzip"] === true) generation.gzip = false;
+
+  if (generation.days < 1) throw new ConfigError("--days must be at least 1");
+  if (generation.patientCount < 1) throw new ConfigError("--patients must be at least 1");
+}
+
+function printEstimate(config: AppConfig, projection: Estimate): void {
+  const { generation } = config;
+  const cohorts = Object.entries(projection.cohorts)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, count]) => `${count} ${name}`)
+    .join(", ");
+
+  console.log();
+  console.log(`Window       ${windowLabel(generation)}  (${generation.days} days)`);
+  console.log(`Patients     ${generation.patientCount}`);
+  console.log(`Seed         ${generation.seed}`);
+  console.log(`Cohorts      ${cohorts}`);
+  console.log();
+
+  const header =
+    "METRIC".padEnd(27) +
+    "CADENCE".padEnd(26) +
+    "PTS".padStart(5) +
+    "PER PATIENT".padStart(13) +
+    "OBSERVATIONS".padStart(14);
+  console.log(header);
+  console.log("-".repeat(header.length));
+  for (const row of projection.rows) {
+    console.log(
+      row.metric.padEnd(27) +
+        row.cadence.padEnd(26) +
+        String(row.patients).padStart(5) +
+        Math.round(row.perPatient).toLocaleString("en-US").padStart(13) +
+        Math.round(row.total).toLocaleString("en-US").padStart(14),
+    );
+  }
+  console.log("-".repeat(header.length));
+  console.log("TOTAL".padEnd(71) + Math.round(projection.total).toLocaleString("en-US").padStart(14));
+
+  const approxMb = (projection.total * 900) / 1_048_576;
+  console.log();
+  console.log(
+    `Roughly ${Math.round(approxMb).toLocaleString("en-US")} MB of NDJSON uncompressed, ` +
+      `${Math.round(approxMb / 12).toLocaleString("en-US")} MB gzipped.`,
+  );
+
+  const budget = generation.maxObservations;
+  if (budget > 0) {
+    const total = Math.round(projection.total);
+    const headroom = budget - total;
+    if (headroom >= 0) {
+      console.log(
+        `Budget       ${budget.toLocaleString("en-US")} observations, ` +
+          `${headroom.toLocaleString("en-US")} to spare.`,
+      );
+    } else {
+      console.log(
+        `Budget       ${budget.toLocaleString("en-US")} observations, ` +
+          `OVER BY ${Math.abs(headroom).toLocaleString("en-US")} ` +
+          `(${(total / budget).toFixed(1)}x capacity).`,
+      );
+    }
+  }
+  console.log();
+}
+
+async function main(): Promise<number> {
+  const { values } = parseArgs({ options: OPTIONS, allowPositionals: false });
+  if (values.help) {
+    console.log(USAGE);
+    return 0;
+  }
+
+  const config = loadConfig();
+  applyOverrides(config, values as Record<string, unknown>);
+  const document = loadMetricsDocument(config.generation.metricsConfig);
+
+  const projection = estimate(config.generation, document);
+  printEstimate(config, projection);
+  if (values.estimate) return 0;
+
+  const budget = config.generation.maxObservations;
+  if (budget > 0 && projection.total > budget && !values.yes) {
+    console.error(
+      `refusing to generate ${Math.round(projection.total).toLocaleString("en-US")} observations ` +
+        `against a budget of ${budget.toLocaleString("en-US")}.`,
+    );
+    console.error(
+      "Lower --days or --patients, use a sparser profile " +
+        "(--metrics config/metrics.compact.json), or pass -y to override.",
+    );
+    return 1;
+  }
+
+  if (projection.total > CONFIRM_THRESHOLD && !values.yes) {
+    const total = Math.round(projection.total).toLocaleString("en-US");
+    if (!(await confirm(`Generate ${total} observations into ${config.generation.outputDir}?`))) {
+      console.log("cancelled (pass -y to skip this prompt)");
+      return 1;
+    }
+  }
+
+  console.log(`Writing to ${config.generation.outputDir}`);
+  const options: GenerateOptions = {};
+  if (!values.quiet) {
+    options.onPatient = (profile, observations) => {
+      console.log(
+        `  ${profile.patientId}  ${profile.cohort.padEnd(24)}` +
+          `${observations.toLocaleString("en-US").padStart(9)} observations`,
+      );
+    };
+  }
+  const manifest = await generate(config, document, options);
+
+  console.log();
+  console.log(
+    `Done in ${manifest.elapsedSeconds}s: ` +
+      `${manifest.counts.patients.toLocaleString("en-US")} patients, ` +
+      `${manifest.counts.conditions.toLocaleString("en-US")} conditions, ` +
+      `${manifest.counts.observations.toLocaleString("en-US")} observations`,
+  );
+  console.log(`Start date   ${formatIsoDate(startDateMs(config.generation))}`);
+  console.log(`Manifest     ${config.generation.outputDir}/manifest.json`);
+  return 0;
+}
+
+try {
+  process.exitCode = await main();
+} catch (error) {
+  if (error instanceof ConfigError || error instanceof MetricsConfigError) {
+    console.error(`configuration error: ${error.message}`);
+    process.exitCode = 2;
+  } else {
+    throw error;
+  }
+}
