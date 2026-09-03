@@ -75,6 +75,7 @@ export function transactionBundle(resources: readonly FhirResource[]): Record<st
     resourceType: "Bundle",
     type: "transaction",
     entry: resources.map((resource) => ({
+      fullUrl: `${process.env.FHIR_BASE_URL}/${resource.resourceType}/${resource.id}`,
       resource,
       request: { method: "PUT", url: `${resource.resourceType}/${resource.id}` },
     })),
@@ -215,7 +216,7 @@ export class Poster {
           this.resources += entryCount;
           return true;
         }
-        lastError = `HTTP ${result.status} ${result.body.slice(0, 400)}`;
+        lastError = `HTTP ${result.status} ${result.body.slice(0, 1000)}`;
 
         // Out of storage: retrying just fails the same way, so stop everything.
         const exhausted = detectStorageExhaustion(result.body);
