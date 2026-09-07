@@ -107,6 +107,8 @@ async function main(): Promise<number> {
   let duplicates = 0;
   let danglingSubjects = 0;
   let observations = 0;
+  let instants = 0;
+  let periods = 0;
 
   const observationsDir = join(inputDir, "observations");
   const observationFiles = existsSync(observationsDir)
@@ -115,6 +117,7 @@ async function main(): Promise<number> {
 
   for (const name of observationFiles) {
     const lastEffective = new Map<string, string>();
+    const lastPeriodEnd = new Map<string, string>();
     for await (const resource of readNdjson<FhirResource>(join(observationsDir, name))) {
       observations += 1;
       creditWriter(resource);
@@ -124,9 +127,36 @@ async function main(): Promise<number> {
       seenIds.add(resource.id);
       if (resource["status"] !== "final") note(`unexpected status on ${resource.id}`);
 
-      const effective = resource["effectiveDateTime"] as string;
+      // effective[x] is either an instant or an interval; exactly one must be present.
+      const dateTime = resource["effectiveDateTime"] as string | undefined;
+      const period = resource["effectivePeriod"] as { start?: string; end?: string } | undefined;
+      let effective: string;
+      if (dateTime !== undefined && period !== undefined) {
+        note(`both effectiveDateTime and effectivePeriod on ${resource.id}`);
+        effective = dateTime;
+      } else if (period !== undefined) {
+        const { start, end } = period;
+        if (start === undefined || !DATETIME_PATTERN.test(start)) {
+          note(`bad effectivePeriod.start ${start} on ${resource.id}`);
+        }
+        if (end === undefined || !DATETIME_PATTERN.test(end)) {
+          note(`bad effectivePeriod.end ${end} on ${resource.id}`);
+        }
+        if (start !== undefined && end !== undefined && end < start) {
+          note(`effectivePeriod ends before it starts on ${resource.id}`);
+        }
+        periods += 1;
+        effective = start ?? "";
+      } else if (dateTime !== undefined) {
+        if (!DATETIME_PATTERN.test(dateTime)) note(`bad effectiveDateTime ${dateTime}`);
+        instants += 1;
+        effective = dateTime;
+      } else {
+        note(`no effective[x] on ${resource.id}`);
+        effective = "";
+      }
+
       const issued = resource["issued"] as string;
-      if (!DATETIME_PATTERN.test(effective)) note(`bad effectiveDateTime ${effective}`);
       if (!DATETIME_PATTERN.test(issued)) note(`bad issued ${issued}`);
 
       const subject = (resource["subject"] as { reference?: string } | undefined)?.reference ?? "";
@@ -149,6 +179,20 @@ async function main(): Promise<number> {
         }
       }
 
+      // Period bounds are inclusive, so a stream's next period must START AFTER
+      // the previous one ended. Abutting at the same instant is an overlap.
+      if (period !== undefined && period.start !== undefined && period.end !== undefined) {
+        const streamKey = resource.id.slice(0, resource.id.lastIndexOf("-"));
+        const previousEnd = lastPeriodEnd.get(streamKey);
+        if (previousEnd !== undefined && period.start <= previousEnd) {
+          note(
+            `overlapping effectivePeriod in ${streamKey}: ` +
+              `starts ${period.start}, previous ended ${previousEnd}`,
+          );
+        }
+        lastPeriodEnd.set(streamKey, period.end);
+      }
+
       const stream = resource.id.slice(0, resource.id.lastIndexOf("-"));
       const previous = lastEffective.get(stream);
       if (previous !== undefined && effective < previous) note(`out-of-order effective time in ${stream}`);
@@ -163,6 +207,8 @@ async function main(): Promise<number> {
   console.log(`duplicate ids       ${duplicates.toLocaleString("en-US")}`);
   console.log(`dangling subjects   ${danglingSubjects.toLocaleString("en-US")}`);
   console.log(`untagged writer     ${untagged.toLocaleString("en-US")}`);
+  console.log(`effectiveDateTime   ${instants.toLocaleString("en-US")}`);
+  console.log(`effectivePeriod     ${periods.toLocaleString("en-US")}`);
   console.log();
 
   const totalTagged = [...writerCounts.values()].reduce((sum, entry) => sum + entry.n, 0);

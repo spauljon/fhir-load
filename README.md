@@ -502,6 +502,61 @@ share differs between profiles.
 Pins always win over scope. `npm run validate` reports the distribution that actually
 landed, alongside a count of any resources missing a writer tag.
 
+## effective[x]
+
+Point-in-time samples use `effectiveDateTime`. Anything measured *over* an interval uses
+`effectivePeriod`, set per metric:
+
+```json
+"steps_daily": { "model": "steps", "effective": "period", ... }
+```
+
+Two metrics ship as periods, because neither happened at an instant:
+
+- **`41950-7` steps** — the code says "in 24 hour", so the period is the whole local
+  calendar day. The moment it was reported is `issued`, not `effective`.
+- **`93832-4` sleep duration** — the period is the sleep episode itself, ending when the
+  patient woke and starting `sleepHours` earlier, so it usually crosses midnight.
+
+```json
+"effectivePeriod": { "start": "2026-06-12T23:16:57-05:00", "end": "2026-06-13T07:01:53-05:00" },
+"valueQuantity": { "value": 7.75, "unit": "h", "system": "http://unitsofmeasure.org", "code": "h" }
+```
+
+The period and the value agree by construction — both derive from the same `DayPlan`, so
+`end - start` always equals the reported duration.
+
+### Period bounds are inclusive
+
+FHIR R4 `Period` includes **both** endpoints: "the end value includes any matching
+date/time." A whole-day period therefore ends at the last instant of that day, not at the
+next midnight:
+
+```json
+"effectivePeriod": { "start": "2026-06-11T00:00:00-05:00", "end": "2026-06-11T23:59:59-05:00" }
+```
+
+Writing `end` as the next midnight is a real bug, not a rounding nicety — consecutive days
+would both claim `T00:00:00`, and anything summing steps across a date range would
+double-count every boundary. `npm run validate` fails on it: within a stream, each period
+must start strictly after the previous one ended, and abutting at the same instant counts
+as an overlap.
+
+Sleep periods are unaffected, since sleep episodes are separated by waking hours and never
+abut.
+
+Everything else stays `effectiveDateTime`: a glucose reading, a blood pressure, a weight,
+a temperature are all instants. Two are arguable and easy to flip if your consumer prefers
+intervals — `9279-1` respiratory rate is counted over roughly a minute, and `8867-4` heart
+rate is an interval average on some wearables rather than a spot sample. Setting
+`"effective": "period"` on either makes the generator fall back to the calendar day, since
+neither model defines a narrower span; add a `periodFor` to the model in `src/models.ts`
+for something tighter.
+
+`npm run validate` counts both forms, rejects a resource carrying neither or both, and
+checks that no period ends before it starts. FHIR's `date` search parameter covers
+`effective[x]` in either form, so date-range queries are unaffected.
+
 ## Output
 
 ```

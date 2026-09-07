@@ -212,11 +212,16 @@ function buildComponent(definition: ComponentDefinition, value: number): Record<
   return component;
 }
 
+/** Observation.effective[x]: either an instant or an interval. */
+export type Effective =
+  | { kind: "dateTime"; value: string }
+  | { kind: "period"; start: string; end: string };
+
 export function buildObservation(
   observationId: string,
   profile: Profile,
   metric: MetricDefinition,
-  effective: string,
+  effective: Effective,
   issued: string,
   values: readonly number[],
   meta: ResourceMeta = META,
@@ -233,9 +238,14 @@ export function buildObservation(
       text: metric.label,
     },
     subject: { reference: `Patient/${profile.patientId}`, display: profile.fullName },
-    effectiveDateTime: effective,
     issued,
   };
+
+  if (effective.kind === "period") {
+    resource["effectivePeriod"] = { start: effective.start, end: effective.end };
+  } else {
+    resource["effectiveDateTime"] = effective.value;
+  }
 
   if (metric.components) {
     resource["component"] = metric.components.map((definition, index) =>

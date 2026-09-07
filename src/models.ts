@@ -7,7 +7,7 @@
  * rather than independent draws -- that is what makes a 5-minute CGM stream
  * look like a trace instead of static.
  */
-import { localHour, MS_PER_HOUR } from "./dates.ts";
+import { localHour, MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "./dates.ts";
 import { clamp, isAsleep, type DayPlan, type Profile } from "./profiles.ts";
 import type { Rng } from "./rng.ts";
 
@@ -42,9 +42,20 @@ class OrnsteinUhlenbeck {
   }
 }
 
+/** Local-time interval a measurement covers, for metrics using effectivePeriod. */
+export interface MeasurementPeriod {
+  startMs: number;
+  endMs: number;
+}
+
 export interface SignalModel {
   /** One value per component; single-valued metrics return a one-element array. */
   sample(atMs: number, plan: DayPlan): number[];
+  /**
+   * The interval this measurement covers, when it is not a point in time. Models
+   * that omit it fall back to the calendar day, which suits a daily summary.
+   */
+  periodFor?(atMs: number, plan: DayPlan): MeasurementPeriod;
 }
 
 /** Slow per-30-day trend, applied linearly across the window. */
@@ -255,11 +266,32 @@ class StepsModel implements SignalModel {
   sample(_atMs: number, plan: DayPlan): number[] {
     return [plan.steps];
   }
+
+  /**
+   * LOINC 41950-7 counts steps over 24 hours: the whole local calendar day.
+   *
+   * FHIR Period is inclusive at both ends, so the end is the last instant of the
+   * day rather than midnight of the next one. Ending at the next midnight would
+   * make consecutive days overlap on that instant, and anything summing a range
+   * would double-count the boundary.
+   */
+  periodFor(_atMs: number, plan: DayPlan): MeasurementPeriod {
+    return { startMs: plan.day.ms, endMs: plan.day.ms + MS_PER_DAY - MS_PER_SECOND };
+  }
 }
 
 class SleepDurationModel implements SignalModel {
   sample(_atMs: number, plan: DayPlan): number[] {
     return [plan.sleepHours];
+  }
+
+  /**
+   * The sleep episode itself: it ends when they woke on this day and began
+   * sleepHours earlier, which is usually the previous evening.
+   */
+  periodFor(_atMs: number, plan: DayPlan): MeasurementPeriod {
+    const endMs = plan.day.ms + plan.wakeHour * MS_PER_HOUR;
+    return { startMs: endMs - plan.sleepHours * MS_PER_HOUR, endMs };
   }
 }
 

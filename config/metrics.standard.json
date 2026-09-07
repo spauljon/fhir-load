@@ -397,6 +397,7 @@
     "steps_daily": {
       "enabled": true,
       "model": "steps",
+      "effective": "period",
       "label": "Steps in 24 hours",
       "category": "activity",
       "code": {
@@ -421,6 +422,7 @@
     "sleep_duration": {
       "enabled": true,
       "model": "sleep_duration",
+      "effective": "period",
       "label": "Sleep duration",
       "category": "activity",
       "code": {

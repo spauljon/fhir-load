@@ -12,9 +12,17 @@ import {
   trueEpochSeconds,
   MS_PER_DAY,
   MS_PER_MINUTE,
+  MS_PER_SECOND,
   type CalendarDay,
 } from "./dates.ts";
-import { buildCondition, buildMetaByWriter, buildObservation, buildPatient, type ResourceMeta } from "./fhir.ts";
+import {
+  buildCondition,
+  buildMetaByWriter,
+  buildObservation,
+  buildPatient,
+  type Effective,
+  type ResourceMeta,
+} from "./fhir.ts";
 import { appliesTo, enabledMetrics, type MetricDefinition, type MetricsDocument } from "./metrics.ts";
 import { buildModel } from "./models.ts";
 import { NdjsonWriter } from "./ndjson.ts";
@@ -278,6 +286,25 @@ async function writeMetricStream(
 
     const values = model.sample(atMs, plan).map((value) => roundTo(value, metric.decimals));
 
+    let effective: Effective;
+    if (metric.effective === "period") {
+      // The model knows what interval its measurement covers; a daily summary
+      // with no opinion falls back to the calendar day.
+      // Period is inclusive at both ends, so a whole-day fallback ends at the
+      // last instant of the day, not at the next midnight.
+      const span = model.periodFor?.(atMs, plan) ?? {
+        startMs: plan.day.ms,
+        endMs: plan.day.ms + MS_PER_DAY - MS_PER_SECOND,
+      };
+      effective = {
+        kind: "period",
+        start: formatFhirDateTime(span.startMs, suffixText),
+        end: formatFhirDateTime(span.endMs, suffixText),
+      };
+    } else {
+      effective = { kind: "dateTime", value: formatFhirDateTime(atMs, suffixText) };
+    }
+
     let epoch = trueEpochSeconds(atMs, generation.utcOffsetMinutes);
     if (epoch <= previousEpoch) epoch = previousEpoch + 1;
     previousEpoch = epoch;
@@ -287,7 +314,7 @@ async function writeMetricStream(
         `${idStem}${epoch}`,
         profile,
         metric,
-        formatFhirDateTime(atMs, suffixText),
+        effective,
         formatFhirDateTime(atMs + uploadLagMs, suffixText),
         values,
         writers.credit(

@@ -50,9 +50,18 @@ export interface ComponentDefinition {
   referenceRange?: ReferenceRange;
 }
 
+/** Which Observation.effective[x] form a metric uses. */
+export type EffectiveKind = "dateTime" | "period";
+
 export interface MetricDefinition {
   key: string;
   enabled: boolean;
+  /**
+   * Point-in-time samples use effectiveDateTime; anything measured *over* an
+   * interval uses effectivePeriod. A daily step count covers the whole day, and
+   * a sleep duration covers the sleep episode -- neither happened at an instant.
+   */
+  effective: EffectiveKind;
   model: string;
   label: string;
   category: string;
@@ -157,6 +166,14 @@ function parseCadence(value: unknown, where: string): Cadence {
   return cadence;
 }
 
+function parseEffective(value: unknown, where: string): EffectiveKind {
+  if (value === undefined) return "dateTime";
+  if (value !== "dateTime" && value !== "period") {
+    fail(where, `expected "dateTime" or "period", got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
 function parseMetric(key: string, value: unknown): MetricDefinition {
   const where = `metrics.${key}`;
   const record = asRecord(value, where);
@@ -165,6 +182,7 @@ function parseMetric(key: string, value: unknown): MetricDefinition {
   const metric: MetricDefinition = {
     key,
     enabled: record["enabled"] === undefined ? true : record["enabled"] === true,
+    effective: parseEffective(record["effective"], `${where}.effective`),
     model: asString(record["model"], `${where}.model`),
     label: asString(record["label"], `${where}.label`),
     category: asString(record["category"], `${where}.category`),
