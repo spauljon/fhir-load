@@ -50,6 +50,25 @@ async function main(): Promise<number> {
     return 2;
   }
 
+  const writerCounts = new Map<string, { code: string; n: number }>();
+  let untagged = 0;
+
+  const WRITER_SYSTEM_HINT = "wiki.mobilehealth.va.gov";
+  const creditWriter = (resource: FhirResource): void => {
+    const meta = resource["meta"] as
+      | { tag?: Array<{ system?: string; code?: string; display?: string }> }
+      | undefined;
+    const tag = meta?.tag?.find((entry) => (entry.system ?? "").includes(WRITER_SYSTEM_HINT));
+    if (tag === undefined || tag.code === undefined) {
+      untagged += 1;
+      return;
+    }
+    const key = tag.display ?? tag.code;
+    const existing = writerCounts.get(key);
+    if (existing === undefined) writerCounts.set(key, { code: tag.code, n: 1 });
+    else existing.n += 1;
+  };
+
   const errors: string[] = [];
   const note = (message: string): void => {
     if (errors.length < 5000) errors.push(message);
@@ -69,6 +88,7 @@ async function main(): Promise<number> {
     if (!ID_PATTERN.test(resource.id)) note(`bad Patient id ${resource.id}`);
     const meta = resource["meta"] as { security?: Array<{ code?: string }> } | undefined;
     if (meta?.security?.[0]?.code !== "HTEST") note(`missing HTEST label on ${resource.id}`);
+    creditWriter(resource);
     patientIds.add(resource.id);
   }
 
@@ -77,6 +97,7 @@ async function main(): Promise<number> {
     for await (const resource of readNdjson<FhirResource>(join(inputDir, conditionFile))) {
       const subject = (resource["subject"] as { reference?: string } | undefined)?.reference ?? "";
       if (!patientIds.has(subject.replace("Patient/", ""))) note(`dangling Condition subject ${subject}`);
+      creditWriter(resource);
       conditionCount += 1;
     }
   }
@@ -96,6 +117,7 @@ async function main(): Promise<number> {
     const lastEffective = new Map<string, string>();
     for await (const resource of readNdjson<FhirResource>(join(observationsDir, name))) {
       observations += 1;
+      creditWriter(resource);
       if (resource.resourceType !== "Observation") note(`unexpected resourceType ${resource.resourceType}`);
       if (!ID_PATTERN.test(resource.id)) note(`bad Observation id ${resource.id}`);
       if (seenIds.has(resource.id)) duplicates += 1;
@@ -140,7 +162,21 @@ async function main(): Promise<number> {
   console.log(`observations        ${observations.toLocaleString("en-US")}`);
   console.log(`duplicate ids       ${duplicates.toLocaleString("en-US")}`);
   console.log(`dangling subjects   ${danglingSubjects.toLocaleString("en-US")}`);
+  console.log(`untagged writer     ${untagged.toLocaleString("en-US")}`);
   console.log();
+
+  const totalTagged = [...writerCounts.values()].reduce((sum, entry) => sum + entry.n, 0);
+  if (totalTagged > 0) {
+    console.log("WRITER".padEnd(30) + "RESOURCES".padStart(12) + "SHARE".padStart(9));
+    for (const [display, entry] of [...writerCounts].sort((a, b) => b[1].n - a[1].n)) {
+      console.log(
+        display.padEnd(30) +
+          entry.n.toLocaleString("en-US").padStart(12) +
+          `${((entry.n / totalTagged) * 100).toFixed(2)}%`.padStart(9),
+      );
+    }
+    console.log();
+  }
   console.log("LOINC".padEnd(22) + "N".padStart(10) + "MIN".padStart(10) + "MEAN".padStart(10) + "MAX".padStart(10));
   for (const [key, stat] of [...stats].sort((a, b) => b[1].n - a[1].n)) {
     console.log(
@@ -153,7 +189,7 @@ async function main(): Promise<number> {
   }
   console.log();
 
-  if (errors.length > 0 || duplicates > 0 || danglingSubjects > 0) {
+  if (errors.length > 0 || duplicates > 0 || danglingSubjects > 0 || untagged > 0) {
     console.log(`FAILED: ${errors.length} structural error(s)`);
     for (const message of errors.slice(0, MAX_REPORTED_ERRORS)) console.log(`   ${message}`);
     return 1;

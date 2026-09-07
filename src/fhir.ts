@@ -3,9 +3,13 @@
  *
  * Every resource carries the HL7 `HTEST` security label, which is the standard
  * way to say "this is test data, not a record about a real person". Do not strip it.
+ *
+ * Resources also carry a `meta.tag` naming the app or service that wrote them.
+ * See writers.ts and config/writers.json.
  */
 import type { ComponentDefinition, MetricDefinition, ReferenceRange, Unit } from "./metrics.ts";
 import type { Profile } from "./profiles.ts";
+import type { Writer, WritersDocument } from "./writers.ts";
 
 export const LOINC = "http://loinc.org";
 export const SNOMED = "http://snomed.info/sct";
@@ -14,16 +18,41 @@ export const OBSERVATION_CATEGORY = "http://terminology.hl7.org/CodeSystem/obser
 export const INTERPRETATION = "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation";
 export const IDENTIFIER_ROOT = "urn:fhir-load";
 
-const META = {
-  security: [
-    {
-      system: "http://terminology.hl7.org/CodeSystem/v3-ActReason",
-      code: "HTEST",
-      display: "test health data",
-    },
-  ],
-  tag: [{ system: `${IDENTIFIER_ROOT}:source`, code: "fhir-load", display: "fhir-load generator" }],
-} as const;
+const SECURITY = [
+  {
+    system: "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+    code: "HTEST",
+    display: "test health data",
+  },
+];
+const SOURCE_TAG = {
+  system: `${IDENTIFIER_ROOT}:source`,
+  code: "fhir-load",
+  display: "fhir-load generator",
+};
+
+/** Meta with the generator tag only, used when no writers are configured. */
+const META: ResourceMeta = { security: SECURITY, tag: [SOURCE_TAG] };
+
+export interface ResourceMeta {
+  security: Array<{ system: string; code: string; display: string }>;
+  tag: Array<{ system: string; code: string; display: string }>;
+}
+
+/**
+ * One `meta` object per writer, built once and shared across every resource that
+ * writer produces. There are only a handful of writers and the object is treated
+ * as immutable, so this avoids allocating a fresh meta for each of what may be
+ * hundreds of thousands of resources.
+ */
+export function buildMetaByWriter(document: WritersDocument): ResourceMeta[] {
+  return document.writers.map((writer: Writer) => ({
+    security: SECURITY,
+    tag: [SOURCE_TAG, { system: document.system, code: writer.code, display: writer.display }],
+  }));
+}
+
+export { META as DEFAULT_META };
 
 const CATEGORY_DISPLAY: Record<string, string> = {
   "vital-signs": "Vital Signs",
@@ -93,7 +122,7 @@ export function categoryConcept(code: string): Record<string, unknown> {
   return { coding: [{ system: OBSERVATION_CATEGORY, code, display: CATEGORY_DISPLAY[code] ?? code }] };
 }
 
-export function buildPatient(profile: Profile): FhirResource {
+export function buildPatient(profile: Profile, meta: ResourceMeta = META): FhirResource {
   const addressSeed = profile.seed % 977;
   const street = STREETS[addressSeed % STREETS.length] as string;
   const place = CITIES[Math.floor(addressSeed / 7) % CITIES.length] as (typeof CITIES)[number];
@@ -101,7 +130,7 @@ export function buildPatient(profile: Profile): FhirResource {
   return {
     resourceType: "Patient",
     id: profile.patientId,
-    meta: META,
+    meta,
     identifier: [
       {
         use: "usual",
@@ -136,14 +165,18 @@ export function buildPatient(profile: Profile): FhirResource {
   };
 }
 
-export function buildCondition(profile: Profile, onsetDate: string): FhirResource | null {
+export function buildCondition(
+  profile: Profile,
+  onsetDate: string,
+  meta: ResourceMeta = META,
+): FhirResource | null {
   const entry = COHORT_CONDITIONS[profile.cohort];
   if (entry === undefined) return null;
 
   return {
     resourceType: "Condition",
     id: `fl-condition-${String(profile.index).padStart(4, "0")}`,
-    meta: META,
+    meta,
     clinicalStatus: {
       coding: [{ system: "http://terminology.hl7.org/CodeSystem/condition-clinical", code: "active" }],
     },
@@ -186,11 +219,12 @@ export function buildObservation(
   effective: string,
   issued: string,
   values: readonly number[],
+  meta: ResourceMeta = META,
 ): FhirResource {
   const resource: FhirResource = {
     resourceType: "Observation",
     id: observationId,
-    meta: META,
+    meta,
     identifier: [{ system: `${IDENTIFIER_ROOT}:observation`, value: observationId }],
     status: "final",
     category: [categoryConcept(metric.category)],

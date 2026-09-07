@@ -1,0 +1,58 @@
+{
+  "$comment": [
+    "Writing apps/services credited on each resource via meta.tag.",
+    "",
+    "The system is the VA PGD tag system. 'Health Hub' carries the real code used by",
+    "that program; the other four are manufactured for this generator and their UUIDs",
+    "are arbitrary but stable -- change them to match whatever your environment expects.",
+    "",
+    "scope controls what a single writer assignment covers:",
+    "  resource - each resource drawn independently. Matches the configured weights",
+    "             most precisely, but a patient's device stream will show many writers.",
+    "  stream   - one writer per (patient, metric). Realistic: a given patient's CGM",
+    "             data all arrives through one app. Observed shares drift from the",
+    "             weights because streams differ enormously in size.",
+    "  patient  - one writer per patient, covering all their resources. Most realistic",
+    "             for a per-veteran app choice; drifts furthest from the weights.",
+    "",
+    "Weights are relative and need not sum to 100.",
+    "",
+    "metric_writers pins a metric to one writer, overriding scope and the weighted",
+    "draw. Use it for device integrations: every CGM reading in the dataset arrives",
+    "through the same vendor sync, never through whichever app a draw happened to",
+    "pick. Pinning a high-volume metric moves that writer's observed share well above",
+    "its weight -- npm run validate reports what actually landed."
+  ],
+  "system": "https://wiki.mobilehealth.va.gov/x/Onc1C",
+  "scope": "resource",
+  "writers": [
+    {
+      "code": "a0e116eb-faa1-4703-aafe-1a270128607a",
+      "display": "Health Hub",
+      "weight": 75
+    },
+    {
+      "code": "0c99053a-9c14-4e8f-b291-a331c12912eb",
+      "display": "Share My Health Data",
+      "weight": 10
+    },
+    {
+      "code": "43464c05-db70-4cce-914a-a53166696559",
+      "display": "Annie Care Assistant",
+      "weight": 8
+    },
+    {
+      "code": "8d9a29bc-2a6c-449e-a3b1-6fed0db9f9b4",
+      "display": "Remote Monitoring Gateway",
+      "weight": 5
+    },
+    {
+      "code": "c782f66d-80d7-47a2-8f29-2212193bc71c",
+      "display": "Vendor Device Sync",
+      "weight": 2
+    }
+  ],
+  "metric_writers": {
+    "cgm_glucose": "a0e116eb-faa1-4703-aafe-1a270128607a"
+  }
+}

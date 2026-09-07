@@ -104,6 +104,7 @@ storage. See [Capacity](#capacity).
 | `GEN_SEED` | `20260828` — same seed reproduces the dataset exactly |
 | `GEN_OUTPUT_DIR` | `./out` |
 | `GEN_METRICS_CONFIG` | `./config/metrics.json` |
+| `GEN_WRITERS_CONFIG` | `./config/writers.json` |
 | `GEN_MAX_OBSERVATIONS` | `0` — refuse to generate more than this; 0 means no cap |
 | `GEN_TIMEZONE_OFFSET` | `+00:00` — fixed offset for all local-time reasoning |
 | `GEN_GZIP` | `true` — write `.ndjson.gz`, roughly 12x smaller |
@@ -436,6 +437,71 @@ Observed ranges across the default dataset, from `npm run validate`:
 Glucose and blood pressure means sit high because those metrics are carried only by the
 cohorts that would have the device.
 
+## Writers
+
+Every resource carries a `meta.tag` naming the app or service that wrote it, following
+the VA patient-generated-data convention — a fixed system, a UUID per app, and a
+human-readable display:
+
+```json
+"tag": [
+  { "system": "urn:fhir-load:source", "code": "fhir-load", "display": "fhir-load generator" },
+  { "system": "https://wiki.mobilehealth.va.gov/x/Onc1C",
+    "code": "a0e116eb-faa1-4703-aafe-1a270128607a", "display": "Health Hub" }
+]
+```
+
+`config/writers.json` defines them. `Health Hub` carries the real code used by that
+program; the other four are manufactured and their UUIDs are arbitrary but stable —
+change them to whatever your environment expects. Weights are relative and need not
+sum to 100. Point `GEN_WRITERS_CONFIG` or `--writers` at a different file to swap the
+whole set.
+
+### Pinning a metric to one writer
+
+Real device data does not arrive through a randomly chosen app: every CGM reading comes
+through the same vendor integration. `metric_writers` pins a metric to one writer,
+overriding both `scope` and the weighted draw:
+
+```json
+"metric_writers": { "cgm_glucose": "a0e116eb-faa1-4703-aafe-1a270128607a" }
+```
+
+**Pinning a high-volume metric dominates the distribution**, and there is no way around
+it: CGM is 44% of `metrics.standard.json`, so whichever writer owns it holds at least 44%
+of all resources. Weights only govern what is left. The estimate shows both numbers
+before you generate anything:
+
+```
+Writers      scope "resource", 5 apps
+  WRITER                        WEIGHT  PROJECTED  PINNED
+  Health Hub                     75.0%      85.9%  cgm_glucose
+  Share My Health Data           10.0%       5.6%
+  Annie Care Assistant            8.0%       4.5%
+  Remote Monitoring Gateway       5.0%       2.8%
+  Vendor Device Sync              2.0%       1.1%
+```
+
+Pinning CGM to a *small* writer distorts things further — pinned to the 2% writer, the
+result is 44.9% / 42.1% / 5.6% / 4.6% / 2.8%, two near-equal giants rather than a long
+tail. To hit exact final shares, solve for the residual: with CGM at 43.8% of resources
+pinned to Health Hub, weights of roughly 55.5 / 17.8 / 14.2 / 8.9 / 3.6 on the remaining
+56.2% yield 75 / 10 / 8 / 5 / 2 overall. Those numbers are profile-specific, since CGM's
+share differs between profiles.
+
+### Assignment scope
+
+`scope` controls what a single unpinned assignment covers:
+
+| scope | One writer per | Trade-off |
+| --- | --- | --- |
+| `resource` | each resource | Matches the weights most precisely; a patient's device stream shows many writers |
+| `stream` | (patient, metric) | Realistic — a patient's data for one metric arrives through one app; observed shares drift, since streams differ enormously in size |
+| `patient` | patient | Most realistic for a per-veteran app choice; drifts furthest from the weights |
+
+Pins always win over scope. `npm run validate` reports the distribution that actually
+landed, alongside a count of any resources missing a writer tag.
+
 ## Output
 
 ```
@@ -500,6 +566,7 @@ src/
   dates.ts        local-time arithmetic against a fixed UTC offset
   config.ts       .env loading, typed settings
   metrics.ts      metric catalog types, parsing, validation
+  writers.ts      writing apps, weighted selection, per-metric pinning
   profiles.ts     cohorts, baseline physiology, per-day plans
   models.ts       signal models, one per physiological metric
   schedule.ts     cadence -> sample timestamps, and volume estimation

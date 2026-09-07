@@ -12,6 +12,12 @@ import { ConfigError, loadConfig, startDateMs, windowLabel, type AppConfig } fro
 import { formatIsoDate, parseIsoDate } from "../dates.ts";
 import { loadMetricsDocument, MetricsConfigError } from "../metrics.ts";
 import {
+  loadWritersDocument,
+  WriterPicker,
+  WritersConfigError,
+  type WritersDocument,
+} from "../writers.ts";
+import {
   CONFIRM_THRESHOLD,
   estimate,
   generate,
@@ -28,6 +34,7 @@ const OPTIONS = {
   seed: { type: "string" },
   out: { type: "string" },
   metrics: { type: "string" },
+  writers: { type: "string" },
   budget: { type: "string" },
   "no-gzip": { type: "boolean", default: false },
   quiet: { type: "boolean", default: false },
@@ -48,6 +55,7 @@ Options:
   --seed <n>          override GEN_SEED
   --out <dir>         override GEN_OUTPUT_DIR
   --metrics <file>    override GEN_METRICS_CONFIG
+  --writers <file>    override GEN_WRITERS_CONFIG
   --budget <n>        override GEN_MAX_OBSERVATIONS; refuse to exceed it
   --no-gzip           write plain .ndjson
   --quiet             suppress per-patient progress
@@ -76,6 +84,8 @@ function applyOverrides(config: AppConfig, values: Record<string, unknown>): voi
   if (out !== undefined) generation.outputDir = resolve(process.cwd(), out);
   const metrics = values["metrics"] as string | undefined;
   if (metrics !== undefined) generation.metricsConfig = resolve(process.cwd(), metrics);
+  const writers = values["writers"] as string | undefined;
+  if (writers !== undefined) generation.writersConfig = resolve(process.cwd(), writers);
   const budget = readInteger(values["budget"] as string | undefined, "--budget");
   if (budget !== undefined) generation.maxObservations = budget;
   if (values["no-gzip"] === true) generation.gzip = false;
@@ -145,6 +155,49 @@ function printEstimate(config: AppConfig, projection: Estimate): void {
   console.log();
 }
 
+
+/**
+ * Projected writer shares, accounting for pins.
+ *
+ * A pinned metric's whole volume goes to one writer, so weights only govern the
+ * remainder. Pinning something as large as CGM moves its writer's real share far
+ * above its weight -- showing both here means that is visible before generating
+ * rather than discovered in the output.
+ */
+function printWriters(document: WritersDocument, projection: Estimate): void {
+  const picker = new WriterPicker(document);
+  const totalWeight = document.writers.reduce((sum, writer) => sum + writer.weight, 0);
+
+  const pinnedTotals = new Array<number>(document.writers.length).fill(0);
+  let unpinned = 0;
+  for (const row of projection.rows) {
+    const index = document.pinnedByMetric[row.metric];
+    if (index === undefined) unpinned += row.total;
+    else pinnedTotals[index] = (pinnedTotals[index] ?? 0) + row.total;
+  }
+  const total = unpinned + pinnedTotals.reduce((sum, value) => sum + value, 0);
+
+  console.log(`Writers      scope "${document.scope}", ${picker.writers.length} apps`);
+  const header =
+    "  " + "WRITER".padEnd(28) + "WEIGHT".padStart(8) + "PROJECTED".padStart(11) + "  PINNED";
+  console.log(header);
+  for (const [index, writer] of document.writers.entries()) {
+    const pinnedHere = pinnedTotals[index] ?? 0;
+    const projected = pinnedHere + (unpinned * writer.weight) / totalWeight;
+    const pins = Object.entries(document.pinnedByMetric)
+      .filter(([, target]) => target === index)
+      .map(([metric]) => metric);
+    console.log(
+      "  " +
+        writer.display.padEnd(28) +
+        `${((writer.weight / totalWeight) * 100).toFixed(1)}%`.padStart(8) +
+        `${total === 0 ? 0 : ((projected / total) * 100).toFixed(1)}%`.padStart(11) +
+        (pins.length > 0 ? `  ${pins.join(", ")}` : ""),
+    );
+  }
+  console.log();
+}
+
 async function main(): Promise<number> {
   const { values } = parseArgs({ options: OPTIONS, allowPositionals: false });
   if (values.help) {
@@ -155,9 +208,13 @@ async function main(): Promise<number> {
   const config = loadConfig();
   applyOverrides(config, values as Record<string, unknown>);
   const document = loadMetricsDocument(config.generation.metricsConfig);
+  const writersDocument = loadWritersDocument(config.generation.writersConfig);
 
   const projection = estimate(config.generation, document);
   printEstimate(config, projection);
+
+  printWriters(writersDocument, projection);
+
   if (values.estimate) return 0;
 
   const budget = config.generation.maxObservations;
@@ -191,7 +248,7 @@ async function main(): Promise<number> {
       );
     };
   }
-  const manifest = await generate(config, document, options);
+  const manifest = await generate(config, document, writersDocument, options);
 
   console.log();
   console.log(
@@ -208,7 +265,11 @@ async function main(): Promise<number> {
 try {
   process.exitCode = await main();
 } catch (error) {
-  if (error instanceof ConfigError || error instanceof MetricsConfigError) {
+  if (
+    error instanceof ConfigError ||
+    error instanceof MetricsConfigError ||
+    error instanceof WritersConfigError
+  ) {
     console.error(`configuration error: ${error.message}`);
     process.exitCode = 2;
   } else {

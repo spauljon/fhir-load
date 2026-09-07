@@ -120,6 +120,7 @@ export interface GenerationSettings {
   seed: number;
   outputDir: string;
   metricsConfig: string;
+  writersConfig: string;
   utcOffsetMinutes: number;
   gzip: boolean;
   /** Refuse to generate more than this many Observations. 0 means no cap. */
@@ -224,6 +225,7 @@ export function loadConfig(envFile?: string): AppConfig {
     seed: readInt("GEN_SEED", 20260828),
     outputDir: readPath("GEN_OUTPUT_DIR", "./out"),
     metricsConfig: readPath("GEN_METRICS_CONFIG", "./config/metrics.json"),
+    writersConfig: readPath("GEN_WRITERS_CONFIG", "./config/writers.json"),
     utcOffsetMinutes,
     gzip: readBool("GEN_GZIP", true),
     maxObservations: readInt("GEN_MAX_OBSERVATIONS", 0),
