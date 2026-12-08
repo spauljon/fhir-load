@@ -263,3 +263,21 @@ export function buildObservation(
 
   return resource;
 }
+
+export function buildMedicationAdministration(
+  id: string,
+  profile: Profile,
+  effective: string,
+  meta: ResourceMeta = META,
+): FhirResource {
+  return {
+    resourceType: "MedicationAdministration",
+    id,
+    meta,
+    identifier: [{ system: `${IDENTIFIER_ROOT}:medication-administration`, value: id }],
+    status: "completed",
+    medicationCodeableConcept: { text: "Synthetic test medication" },
+    subject: { reference: `Patient/${profile.patientId}`, display: profile.fullName },
+    effectiveDateTime: effective,
+  };
+}

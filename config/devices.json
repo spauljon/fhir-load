@@ -1,0 +1,340 @@
+{
+  "$comment": [
+    "Device cases for testing daily counts by ingest day and device. Used only with --devices.",
+    "Each case states the payload (extensions, notes) and, separately, what a correct count of it is (expect, conflicts).",
+    "expect is written by hand and never derived from the payload, so it can be used to check an extract.",
+    "A weight is how many slots a case has in the repeating cycle of its group.",
+    "DeviceDefinition ids must exist on the target server."
+  ],
+  "extensionUrlBase": "https://veteran.apps.va.gov/smart-pgd-fhir/v2/StructureDefinition/",
+  "legacyPatientShare": 0.35,
+  "updateShare": 0.2,
+  "deleteShare": 0.05,
+  "medicationsPerCurrentPatient": 4,
+  "deviceDefinitions": {
+    "validic": "a3221d79-300d-4ff4-8380-0a658ce055a5",
+    "apple-health": "d301a75a-e03a-4c49-b7d8-96e792d09658",
+    "garmin-cloud": "12fce87e-3804-446e-8fcb-ef03fcf5b11b",
+    "health-connect-app": "94ccfac1-c246-4e80-b67e-fa78c1a74205",
+    "libre2-app": "36e46ab0-1d49-4857-a87d-0473f0f3bdca",
+    "ios": "cb9faec2-eb49-4570-91b3-8551592e9feb",
+    "android": "229b23f3-cb05-465d-bc31-6d3ccc491ffa",
+    "iphone14": "f86900ce-51dd-4022-8b09-12d7c8b9dd3d",
+    "omron-bp7350": "010aac2a-a04f-4d99-8958-858ec8395ea2",
+    "omron-bp7250": "a5156274-1556-40f7-8995-a3821fe02d6a",
+    "libre2-reader": "9aa190e5-983e-4fea-bf24-b74f691bab5a"
+  },
+  "current": [
+    {
+      "key": "all-six-roles",
+      "weight": 3,
+      "extensions": [
+        [
+          "data-source",
+          "validic"
+        ],
+        [
+          "validic-source-type",
+          "apple-health"
+        ],
+        [
+          "personal-healthcare-app",
+          "libre2-app"
+        ],
+        [
+          "gen-purpose-software-platform",
+          "ios"
+        ],
+        [
+          "gen-purpose-hardware-platform",
+          "iphone14"
+        ],
+        [
+          "personal-healthcare-device",
+          "libre2-reader"
+        ]
+      ],
+      "expect": {
+        "data-source": "validic",
+        "validic-source-type": "apple-health",
+        "personal-healthcare-app": "libre2-app",
+        "gen-purpose-software-platform": "ios",
+        "gen-purpose-hardware-platform": "iphone14",
+        "personal-healthcare-device": "libre2-reader"
+      }
+    },
+    {
+      "key": "phone-app-cuff",
+      "weight": 3,
+      "extensions": [
+        [
+          "personal-healthcare-device",
+          "omron-bp7350"
+        ],
+        [
+          "gen-purpose-software-platform",
+          "android"
+        ],
+        [
+          "personal-healthcare-app",
+          "health-connect-app"
+        ]
+      ],
+      "expect": {
+        "personal-healthcare-device": "omron-bp7350",
+        "gen-purpose-software-platform": "android",
+        "personal-healthcare-app": "health-connect-app"
+      }
+    },
+    {
+      "key": "aggregator-only",
+      "weight": 2,
+      "extensions": [
+        [
+          "data-source",
+          "validic"
+        ],
+        [
+          "validic-source-type",
+          "garmin-cloud"
+        ]
+      ],
+      "expect": {
+        "data-source": "validic",
+        "validic-source-type": "garmin-cloud"
+      }
+    },
+    {
+      "key": "same-device-repeated",
+      "weight": 1,
+      "extensions": [
+        [
+          "personal-healthcare-device",
+          "omron-bp7250"
+        ],
+        [
+          "personal-healthcare-device",
+          "omron-bp7250"
+        ]
+      ],
+      "expect": {
+        "personal-healthcare-device": "omron-bp7250"
+      }
+    },
+    {
+      "key": "conflicting-devices",
+      "weight": 1,
+      "extensions": [
+        [
+          "personal-healthcare-device",
+          "omron-bp7350"
+        ],
+        [
+          "personal-healthcare-device",
+          "omron-bp7250"
+        ],
+        [
+          "gen-purpose-software-platform",
+          "ios"
+        ]
+      ],
+      "expect": {
+        "personal-healthcare-device": "omron-bp7350",
+        "gen-purpose-software-platform": "ios"
+      },
+      "conflicts": [
+        "personal-healthcare-device"
+      ]
+    },
+    {
+      "key": "conflicting-reversed",
+      "weight": 1,
+      "extensions": [
+        [
+          "personal-healthcare-device",
+          "omron-bp7250"
+        ],
+        [
+          "personal-healthcare-device",
+          "omron-bp7350"
+        ]
+      ],
+      "expect": {
+        "personal-healthcare-device": "omron-bp7250"
+      },
+      "conflicts": [
+        "personal-healthcare-device"
+      ]
+    },
+    {
+      "key": "extension-and-note",
+      "weight": 1,
+      "extensions": [
+        [
+          "personal-healthcare-device",
+          "libre2-reader"
+        ]
+      ],
+      "notes": [
+        "dexcom"
+      ],
+      "expect": {
+        "personal-healthcare-device": "libre2-reader"
+      }
+    }
+  ],
+  "legacy": [
+    {
+      "key": "token",
+      "weight": 3,
+      "notes": [
+        "apple_health"
+      ],
+      "expect": {
+        "legacy-note": "apple_health"
+      }
+    },
+    {
+      "key": "token-case-and-space",
+      "weight": 1,
+      "notes": [
+        "  Apple_Health "
+      ],
+      "expect": {
+        "legacy-note": "apple_health"
+      }
+    },
+    {
+      "key": "other-name",
+      "weight": 2,
+      "notes": [
+        "dexcom"
+      ],
+      "expect": {
+        "legacy-note": "dexcom"
+      }
+    },
+    {
+      "key": "bluetooth-cuff",
+      "weight": 1,
+      "notes": [
+        "bluetooth omronhealthcare bp7450"
+      ],
+      "expect": {
+        "legacy-note": "bluetooth (any)"
+      }
+    },
+    {
+      "key": "bluetooth-scale",
+      "weight": 1,
+      "notes": [
+        "bluetooth beurer bf720"
+      ],
+      "expect": {
+        "legacy-note": "bluetooth (any)"
+      }
+    },
+    {
+      "key": "bluetooth-capitalized",
+      "weight": 1,
+      "notes": [
+        "Bluetooth A&D TD-1242"
+      ],
+      "expect": {
+        "legacy-note": "bluetooth (any)"
+      }
+    },
+    {
+      "key": "second-note-ignored",
+      "weight": 1,
+      "notes": [
+        "manual-entry",
+        "synthetic second annotation"
+      ],
+      "expect": {
+        "legacy-note": "manual-entry"
+      }
+    },
+    {
+      "key": "long-note",
+      "weight": 1,
+      "notes": [
+        "synthetic long device description synthetic long device description synthetic long device description synthetic long device description synthetic long device description"
+      ],
+      "expect": {
+        "legacy-note": "synthetic long device description synthetic long device description synthetic long device descriptio"
+      }
+    },
+    {
+      "key": "no-note",
+      "weight": 2,
+      "expect": {
+        "legacy-note": "none"
+      }
+    },
+    {
+      "key": "deprecated-extension-with-note",
+      "weight": 1,
+      "deprecatedExtension": "omron-bp7350",
+      "notes": [
+        "fitbit"
+      ],
+      "expect": {
+        "legacy-note": "fitbit"
+      }
+    }
+  ],
+  "medication": [
+    {
+      "key": "med-app-and-phone",
+      "weight": 2,
+      "extensions": [
+        [
+          "personal-healthcare-app",
+          "health-connect-app"
+        ],
+        [
+          "gen-purpose-hardware-platform",
+          "iphone14"
+        ]
+      ],
+      "expect": {
+        "personal-healthcare-app": "health-connect-app",
+        "gen-purpose-hardware-platform": "iphone14"
+      }
+    },
+    {
+      "key": "med-conflict",
+      "weight": 1,
+      "extensions": [
+        [
+          "personal-healthcare-app",
+          "libre2-app"
+        ],
+        [
+          "personal-healthcare-app",
+          "health-connect-app"
+        ]
+      ],
+      "expect": {
+        "personal-healthcare-app": "libre2-app"
+      },
+      "conflicts": [
+        "personal-healthcare-app"
+      ]
+    },
+    {
+      "key": "med-no-extension",
+      "weight": 1,
+      "expect": {}
+    },
+    {
+      "key": "med-note-not-a-fallback",
+      "weight": 1,
+      "notes": [
+        "dexcom"
+      ],
+      "expect": {}
+    }
+  ]
+}

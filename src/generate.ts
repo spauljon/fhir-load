@@ -17,12 +17,15 @@ import {
 } from "./dates.ts";
 import {
   buildCondition,
+  buildMedicationAdministration,
   buildMetaByWriter,
   buildObservation,
   buildPatient,
   type Effective,
+  type FhirResource,
   type ResourceMeta,
 } from "./fhir.ts";
+import { DevicePlanner, type DevicesDocument } from "./devices.ts";
 import { appliesTo, enabledMetrics, type MetricDefinition, type MetricsDocument } from "./metrics.ts";
 import { buildModel } from "./models.ts";
 import { NdjsonWriter } from "./ndjson.ts";
@@ -65,6 +68,39 @@ export interface Manifest {
   cohorts: Record<string, number>;
   files: { patients: string; conditions: string; observationsDir: string };
   elapsedSeconds: number;
+  /** Present only for a device-case run. */
+  devices?: {
+    runId: string;
+    medications: number;
+    caseCounts: Record<string, number>;
+    uncoveredCases: string[];
+    expectedFile: string;
+  };
+}
+
+/** Device-case mode: which cases to apply, and the prefix that makes resource ids new. */
+export interface DeviceRun {
+  document: DevicesDocument;
+  runId: string;
+}
+
+interface DeviceOutput {
+  planner: DevicePlanner;
+  idPrefix: string;
+  updates: NdjsonWriter;
+  deletes: NdjsonWriter;
+}
+
+/** Applies a device case and queues the resource's later update or delete, if any. */
+async function applyDeviceCase(devices: DeviceOutput, resource: FhirResource, patientId: string): Promise<void> {
+  const change = devices.planner.apply(resource, patientId);
+  if (change === "delete") {
+    await devices.deletes.write({ resourceType: resource.resourceType, id: resource.id });
+  } else if (change === "update") {
+    // Any changed element will do; without one the server records no new version.
+    const status = resource.resourceType === "Observation" ? "amended" : resource["status"];
+    await devices.updates.write({ ...resource, status, language: "en-US" });
+  }
 }
 
 function cohortCounts(profiles: Profile[]): Record<string, number> {
@@ -106,6 +142,7 @@ function roundTo(value: number, decimals: number): number {
 
 export interface GenerateOptions {
   onPatient?: (profile: Profile, observations: number) => void;
+  devices?: DeviceRun;
 }
 
 export async function generate(
@@ -151,6 +188,21 @@ export async function generate(
   const patientsOut = await NdjsonWriter.open(join(generation.outputDir, `patients${suffix}`), generation.gzip);
   const conditionsOut = await NdjsonWriter.open(join(generation.outputDir, `conditions${suffix}`), generation.gzip);
 
+  let devices: DeviceOutput | null = null;
+  let medicationsOut: NdjsonWriter | null = null;
+  let medicationCount = 0;
+  if (options.devices) {
+    const open = (...path: string[]) =>
+      NdjsonWriter.open(join(generation.outputDir, ...path) + suffix, generation.gzip);
+    devices = {
+      planner: new DevicePlanner(options.devices.document, generation.seed),
+      idPrefix: `${options.devices.runId}-`,
+      updates: await open("changes", "updates"),
+      deletes: await open("changes", "deletes"),
+    };
+    medicationsOut = await open("medications");
+  }
+
   try {
     for (const profile of profiles) {
       // One draw per patient. Under scope "patient" this choice also covers every
@@ -187,10 +239,26 @@ export async function generate(
               pinnedFor: (key) => picker.pinnedFor(writersDocument, key),
               credit: creditWriter,
             },
+            devices,
           );
         }
       } finally {
         await out.close();
+      }
+
+      if (devices && medicationsOut && devices.planner.softwareOf(profile.patientId) === "current") {
+        for (let index = 0; index < devices.planner.medicationsPerCurrentPatient; index += 1) {
+          const day = days[index % days.length] as CalendarDay;
+          const resource = buildMedicationAdministration(
+            `${devices.idPrefix}med-${String(profile.index).padStart(4, "0")}-${index + 1}`,
+            profile,
+            formatFhirDateTime(day.ms + (8 + index) * 60 * MS_PER_MINUTE, suffixText),
+            creditWriter(patientWriter),
+          );
+          await applyDeviceCase(devices, resource, profile.patientId);
+          await medicationsOut.write(resource);
+          medicationCount += 1;
+        }
       }
 
       observationsByPatient[profile.patientId] = perPatient;
@@ -200,6 +268,9 @@ export async function generate(
   } finally {
     await patientsOut.close();
     await conditionsOut.close();
+    await medicationsOut?.close();
+    await devices?.updates.close();
+    await devices?.deletes.close();
   }
 
   const manifest: Manifest = {
@@ -242,6 +313,21 @@ export async function generate(
     elapsedSeconds: Number(((Date.now() - started) / 1000).toFixed(2)),
   };
 
+  if (devices && options.devices) {
+    manifest.devices = {
+      runId: options.devices.runId,
+      medications: medicationCount,
+      caseCounts: devices.planner.caseCounts(),
+      uncoveredCases: devices.planner.uncovered(),
+      expectedFile: "expected.json",
+    };
+    await writeFile(
+      join(generation.outputDir, "expected.json"),
+      `${JSON.stringify(devices.planner.expected(), null, 2)}\n`,
+      "utf8",
+    );
+  }
+
   await writeFile(join(generation.outputDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   return manifest;
 }
@@ -262,13 +348,14 @@ async function writeMetricStream(
     pinnedFor: (metricKey: string) => number | null;
     credit: (index: number) => ResourceMeta;
   },
+  devices: DeviceOutput | null,
 ): Promise<number> {
   const streamSeed = (profile.seed ^ hashString(metric.key)) >>> 0;
   const scheduleRng = new Rng(streamSeed);
   const modelRng = new Rng((streamSeed ^ 0xa5a5) >>> 0);
   const model = buildModel(metric.model, profile, modelRng);
   const uploadLagMs = modelRng.uniform(0.5, 12) * MS_PER_MINUTE;
-  const idStem = `obs-${String(profile.index).padStart(4, "0")}-${metric.key.replaceAll("_", "-")}-`;
+  const idStem = `${devices?.idPrefix ?? ""}obs-${String(profile.index).padStart(4, "0")}-${metric.key.replaceAll("_", "-")}-`;
 
   // A stream's writer is drawn from its own rng, so adding or removing a metric
   // does not reshuffle every other stream's attribution.
@@ -309,21 +396,21 @@ async function writeMetricStream(
     if (epoch <= previousEpoch) epoch = previousEpoch + 1;
     previousEpoch = epoch;
 
-    await out.write(
-      buildObservation(
-        `${idStem}${epoch}`,
-        profile,
-        metric,
-        effective,
-        formatFhirDateTime(atMs + uploadLagMs, suffixText),
-        values,
-        writers.credit(
-          pinned === null && writers.scope === "resource"
-            ? writers.picker.pick(writerRng)
-            : streamWriter,
-        ),
+    const observation = buildObservation(
+      `${idStem}${epoch}`,
+      profile,
+      metric,
+      effective,
+      formatFhirDateTime(atMs + uploadLagMs, suffixText),
+      values,
+      writers.credit(
+        pinned === null && writers.scope === "resource"
+          ? writers.picker.pick(writerRng)
+          : streamWriter,
       ),
     );
+    if (devices) await applyDeviceCase(devices, observation, profile.patientId);
+    await out.write(observation);
     count += 1;
   }
 

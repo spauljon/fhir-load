@@ -10,6 +10,7 @@ import { resolve } from "node:path";
 
 import { ConfigError, loadConfig, startDateMs, windowLabel, type AppConfig } from "../config.ts";
 import { formatIsoDate, parseIsoDate } from "../dates.ts";
+import { DevicesConfigError, loadDevicesDocument } from "../devices.ts";
 import { loadMetricsDocument, MetricsConfigError } from "../metrics.ts";
 import {
   loadWritersDocument,
@@ -36,6 +37,8 @@ const OPTIONS = {
   metrics: { type: "string" },
   writers: { type: "string" },
   budget: { type: "string" },
+  devices: { type: "string" },
+  "run-id": { type: "string" },
   "no-gzip": { type: "boolean", default: false },
   quiet: { type: "boolean", default: false },
   yes: { type: "boolean", short: "y", default: false },
@@ -57,6 +60,9 @@ Options:
   --metrics <file>    override GEN_METRICS_CONFIG
   --writers <file>    override GEN_WRITERS_CONFIG
   --budget <n>        override GEN_MAX_OBSERVATIONS; refuse to exceed it
+  --devices <file>    add device cases, MedicationAdministrations, updates and
+                      deletes (see config/devices.json)
+  --run-id <id>       id prefix for a --devices run (default: from the clock)
   --no-gzip           write plain .ndjson
   --quiet             suppress per-patient progress
   -y, --yes           skip the confirmation prompt for large volumes
@@ -248,6 +254,14 @@ async function main(): Promise<number> {
       );
     };
   }
+  if (values.devices !== undefined) {
+    // New ids each run, so every resource is a create in the change journal.
+    const runId = values["run-id"] ?? `d${Math.floor(Date.now() / 1000).toString(36)}`;
+    if (!/^[A-Za-z0-9]{1,10}$/.test(runId)) throw new ConfigError("--run-id must be 1-10 letters or digits");
+    options.devices = { document: loadDevicesDocument(resolve(process.cwd(), values.devices)), runId };
+  } else if (values["run-id"] !== undefined) {
+    throw new ConfigError("--run-id only applies with --devices");
+  }
   const manifest = await generate(config, document, writersDocument, options);
 
   console.log();
@@ -259,6 +273,16 @@ async function main(): Promise<number> {
   );
   console.log(`Start date   ${formatIsoDate(startDateMs(config.generation))}`);
   console.log(`Manifest     ${config.generation.outputDir}/manifest.json`);
+  if (manifest.devices) {
+    console.log(
+      `Devices      run ${manifest.devices.runId}, ` +
+        `${manifest.devices.medications.toLocaleString("en-US")} medication administrations`,
+    );
+    console.log(`Expected     ${config.generation.outputDir}/${manifest.devices.expectedFile}`);
+    if (manifest.devices.uncoveredCases.length > 0) {
+      console.log(`NOT COVERED  ${manifest.devices.uncoveredCases.join(", ")}`);
+    }
+  }
   return 0;
 }
 
@@ -267,6 +291,7 @@ try {
 } catch (error) {
   if (
     error instanceof ConfigError ||
+    error instanceof DevicesConfigError ||
     error instanceof MetricsConfigError ||
     error instanceof WritersConfigError
   ) {

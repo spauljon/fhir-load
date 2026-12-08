@@ -41,6 +41,10 @@ export interface SourceFiles {
   patients: string[];
   conditions: string[];
   observations: string[];
+  /** The next three exist only for a --devices dataset. */
+  medications: string[];
+  updates: string[];
+  deletes: string[];
   manifest: Record<string, unknown> | null;
 }
 
@@ -62,12 +66,20 @@ export async function discover(inputDir: string): Promise<SourceFiles> {
       .map((name) => join(observationsDir, name));
   }
 
+  const named = async (dir: string, prefix: string): Promise<string[]> =>
+    existsSync(dir)
+      ? (await readdir(dir)).filter((name) => name.startsWith(`${prefix}.ndjson`)).map((name) => join(dir, name))
+      : [];
+  const medications = await named(inputDir, "medications");
+  const updates = await named(join(inputDir, "changes"), "updates");
+  const deletes = await named(join(inputDir, "changes"), "deletes");
+
   const manifestPath = join(inputDir, "manifest.json");
   const manifest = existsSync(manifestPath)
     ? (JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>)
     : null;
 
-  return { patients: patients.sort(), conditions: conditions.sort(), observations, manifest };
+  return { patients: patients.sort(), conditions: conditions.sort(), observations, medications, updates, deletes, manifest };
 }
 
 export function transactionBundle(resources: readonly FhirResource[]): Record<string, unknown> {
@@ -78,6 +90,16 @@ export function transactionBundle(resources: readonly FhirResource[]): Record<st
       fullUrl: `${process.env.FHIR_BASE_URL}/${resource.resourceType}/${resource.id}`,
       resource,
       request: { method: "PUT", url: `${resource.resourceType}/${resource.id}` },
+    })),
+  };
+}
+
+export function deleteBundle(resources: readonly FhirResource[]): Record<string, unknown> {
+  return {
+    resourceType: "Bundle",
+    type: "transaction",
+    entry: resources.map((resource) => ({
+      request: { method: "DELETE", url: `${resource.resourceType}/${resource.id}` },
     })),
   };
 }
@@ -250,6 +272,7 @@ export async function loadFile(
   bundleSize: number,
   concurrency: number,
   limit?: number,
+  toBundle: (resources: readonly FhirResource[]) => Record<string, unknown> = transactionBundle,
 ): Promise<number> {
   const inFlight = new Set<Promise<unknown>>();
   let batch: FhirResource[] = [];
@@ -261,7 +284,7 @@ export async function loadFile(
     const label = `${name}#${batchIndex}`;
     batchIndex += 1;
     const promise = poster
-      .post(transactionBundle(resources), label, resources.length)
+      .post(toBundle(resources), label, resources.length)
       .finally(() => inFlight.delete(promise));
     inFlight.add(promise);
     if (inFlight.size >= concurrency) await Promise.race(inFlight);

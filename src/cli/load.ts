@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 
 import { ConfigError, describeEndpoint, isLocalEndpoint, loadConfig } from "../config.ts";
-import { countTagged, discover, LoadError, loadFile, Poster } from "../load.ts";
+import { countTagged, deleteBundle, discover, LoadError, loadFile, Poster } from "../load.ts";
 import { confirm } from "./prompt.ts";
 
 const OPTIONS = {
@@ -117,7 +117,9 @@ async function main(): Promise<number> {
     ["patients", source.patients],
     ["conditions", source.conditions],
   ];
-  if (values["patients-only"] !== true) groups.push(["observations", source.observations]);
+  if (values["patients-only"] !== true) {
+    groups.push(["observations", source.observations], ["medications", source.medications]);
+  }
 
   let observationBudget = maxObservations > 0 ? maxObservations : Infinity;
 
@@ -150,6 +152,27 @@ async function main(): Promise<number> {
         ` resources in ${((Date.now() - groupStarted) / 1000).toFixed(1)}s` +
         (capped && observationBudget <= 0 ? "  (cap reached)" : ""),
     );
+  }
+
+  // Updates and deletes of a --devices dataset run only after every create has
+  // landed: updating a missing resource would create it, and the expected counts
+  // describe the whole dataset or nothing.
+  if (source.updates.length > 0 || source.deletes.length > 0) {
+    const partial = limit !== undefined || maxObservations > 0 || values["patients-only"] === true;
+    if (partial || poster.failures.length > 0 || poster.abortReason !== null) {
+      console.log("updates and deletes SKIPPED: the creates were capped or did not all succeed");
+    } else {
+      for (const [name, paths, toBundle] of [
+        ["updates", source.updates, undefined],
+        ["deletes", source.deletes, deleteBundle],
+      ] as const) {
+        let count = 0;
+        for (const path of paths) {
+          count += await loadFile(path, poster, bundleSize, concurrency, undefined, toBundle);
+        }
+        console.log(name.padEnd(13) + count.toLocaleString("en-US").padStart(9) + " resources");
+      }
+    }
   }
 
   const elapsed = (Date.now() - started) / 1000;

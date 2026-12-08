@@ -602,6 +602,46 @@ references resolve. Bundle entries use `PUT` with client-assigned ids, which mak
 reloading idempotent: the same generated data lands on the same resource ids instead of
 duplicating. Regenerating with the same `GEN_SEED` produces identical ids.
 
+## Device cases
+
+`--devices` produces data for testing daily counts by ingest day and device. Without
+it, output is unchanged.
+
+```bash
+node src/cli/generate.ts --devices config/devices.json --metrics config/metrics.compact.json --days 7 --out out/devices
+node src/cli/load.ts --input out/devices
+```
+
+It adds to each Observation the device elements of one case from `config/devices.json`,
+and generates `MedicationAdministration` resources. A share of both are then updated or
+deleted by the loader, after all creates have succeeded.
+
+- Each patient runs **current** software (role extensions) or **legacy** software
+  (`note` only), never both.
+- Cases cover all six roles, a repeated and a conflicting role, extensions alongside a
+  note, note variants (case and spacing, Bluetooth, second annotation, over-long text,
+  none) and the deprecated role-less extension. Weights set each case's share of a
+  repeating cycle; the generator reports any case no resource received.
+- The `DeviceDefinition` ids in the config **must already exist on the server**.
+- Resource ids carry a run prefix (`--run-id`), so each run is new creates rather than
+  updates of earlier data. Patient ids are not prefixed.
+
+`expected.json` holds the counts a correct extract should produce, per
+`(deviceRole, device)` and in total. It is built from each case's hand-written `expect`,
+not by reading the payloads. `device` is a `DeviceDefinition` id, or for `legacy-note`
+the note value: trimmed, lowercased, cut to 100 characters, with every `bluetooth…`
+value as `bluetooth (any)` and `none` when there is no note.
+
+- `*Creates` and `*Updates` are writes. `patientCount` is distinct patients across them.
+- `conflictCount` is the writes where that role named more than one device; the first
+  in document order is the one counted.
+- Deletes carry no payload in the change journal, so they appear only in `total`.
+- Roles a resource does **not** carry have no row (no per-role "none" counts).
+
+The counts describe one journal day. They match only if the whole load lands on one UTC
+day (do not run it across 00:00 UTC) and nothing else writes these resource types that
+day. A second run the same day adds to the first.
+
 ## Adding a metric
 
 Add an entry to `config/metrics.json` pointing `model` at one of the models in
@@ -626,6 +666,7 @@ src/
   models.ts       signal models, one per physiological metric
   schedule.ts     cadence -> sample timestamps, and volume estimation
   fhir.ts         FHIR R4 resource builders
+  devices.ts      device cases, updates and deletes, expected counts
   ndjson.ts       buffered NDJSON reader/writer, gzip aware
   generate.ts     generation pipeline
   load.ts         bundling, HTTP, retry, concurrency
