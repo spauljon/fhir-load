@@ -126,8 +126,8 @@ interface Counts {
   patients: Set<string>;
   observationCreates: number;
   observationUpdates: number;
-  medicationCreates: number;
-  medicationUpdates: number;
+  medicationAdministrationCreates: number;
+  medicationAdministrationUpdates: number;
   conflictCount: number;
 }
 
@@ -136,8 +136,8 @@ function emptyCounts(): Counts {
     patients: new Set(),
     observationCreates: 0,
     observationUpdates: 0,
-    medicationCreates: 0,
-    medicationUpdates: 0,
+    medicationAdministrationCreates: 0,
+    medicationAdministrationUpdates: 0,
     conflictCount: 0,
   };
 }
@@ -150,7 +150,7 @@ export class DevicePlanner {
   #changeRng: Rng;
   #rows = new Map<string, Counts>();
   #total = emptyCounts();
-  #deletes = { observationDeletes: 0, medicationDeletes: 0 };
+  #deletes = { observationDeletes: 0, medicationAdministrationDeletes: 0 };
   #caseCounts: Record<string, number> = {};
 
   constructor(document: DevicesDocument, seed: number) {
@@ -216,7 +216,7 @@ export class DevicePlanner {
 
   #record(resourceType: string, patientId: string, entry: DeviceCase, change: Change): void {
     const medication = resourceType === "MedicationAdministration";
-    const prefix = medication ? "medication" : "observation";
+    const prefix = medication ? "medicationAdministration" : "observation";
 
     // Every create counts, and so does every update. A delete has no payload in
     // the journal, so it reaches only the day total.
