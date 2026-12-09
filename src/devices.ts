@@ -25,6 +25,8 @@ const ROLES = [
 ] as const;
 
 const NOTE_ROLE = "legacy-note";
+/** The deprecated role-less extension: a device, but only when no role extension is present. */
+const LEGACY_EXTENSION_ROLE = "legacy-extension";
 const DEPRECATED_EXTENSION = "va-pghd-observation-deviceDefinition-extension-v1.0";
 
 export interface DeviceCase {
@@ -36,7 +38,7 @@ export interface DeviceCase {
   deprecatedExtension?: string;
   /** Annotation texts, in document order. */
   notes?: string[];
-  /** Role -> device alias, or "legacy-note" -> the expected device value. */
+  /** Role (or "legacy-extension") -> device alias, or "legacy-note" -> the expected device value. */
   expect: Record<string, string>;
   /** Roles that name more than one distinct device. */
   conflicts?: string[];
@@ -80,8 +82,8 @@ export function parseDevicesDocument(raw: unknown): DevicesDocument {
   const knownAlias = (alias: string, where: string): void => {
     if (aliases[alias] === undefined) fail(where, `unknown device alias ${JSON.stringify(alias)}`);
   };
-  const knownRole = (role: string, where: string): void => {
-    if (!(ROLES as readonly string[]).includes(role)) fail(where, `unknown role ${JSON.stringify(role)}`);
+  const knownRole = (role: string, where: string, extra: readonly string[] = []): void => {
+    if (![...ROLES, ...extra].includes(role as never)) fail(where, `unknown role ${JSON.stringify(role)}`);
   };
 
   for (const group of ["current", "legacy", "medication"] as const) {
@@ -98,10 +100,10 @@ export function parseDevicesDocument(raw: unknown): DevicesDocument {
       if (entry.deprecatedExtension !== undefined) knownAlias(entry.deprecatedExtension, `${where}.deprecatedExtension`);
       for (const [role, value] of Object.entries(entry.expect)) {
         if (role === NOTE_ROLE) continue;
-        knownRole(role, `${where}.expect`);
+        knownRole(role, `${where}.expect`, [LEGACY_EXTENSION_ROLE]);
         knownAlias(value, `${where}.expect`);
       }
-      for (const role of entry.conflicts ?? []) knownRole(role, `${where}.conflicts`);
+      for (const role of entry.conflicts ?? []) knownRole(role, `${where}.conflicts`, [LEGACY_EXTENSION_ROLE]);
     }
   }
   return document;

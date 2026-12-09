@@ -280,7 +280,7 @@
         "fitbit"
       ],
       "expect": {
-        "legacy-note": "fitbit"
+        "legacy-extension": "omron-bp7350"
       }
     }
   ],

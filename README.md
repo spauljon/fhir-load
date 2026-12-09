@@ -620,7 +620,7 @@ deleted by the loader, after all creates have succeeded.
   (`note` only), never both.
 - Cases cover all six roles, a repeated and a conflicting role, extensions alongside a
   note, note variants (case and spacing, Bluetooth, second annotation, over-long text,
-  none) and the deprecated role-less extension. Weights set each case's share of a
+  none) and the deprecated role-less extension, which outranks a note. Weights set each case's share of a
   repeating cycle; the generator reports any case no resource received.
 - The `DeviceDefinition` ids in the config **must already exist on the server**.
 - Resource ids carry a run prefix (`--run-id`), so each run is new creates rather than
@@ -628,8 +628,9 @@ deleted by the loader, after all creates have succeeded.
 
 `expected.json` holds the counts a correct extract should produce, per
 `(deviceRole, device)` and in total. It is built from each case's hand-written `expect`,
-not by reading the payloads. `device` is a `DeviceDefinition` id, or for `legacy-note`
-the note value: trimmed, lowercased, cut to 100 characters, with every `bluetooth…`
+not by reading the payloads. `device` is a `DeviceDefinition` id (a `legacy-extension` row
+is the deprecated role-less extension, used only when no role extension is present), or for
+`legacy-note` the note value: trimmed, lowercased, cut to 100 characters, with every `bluetooth…`
 value as `bluetooth (any)` and `none` when there is no note.
 
 - `*Creates` and `*Updates` are writes. `patientCount` is distinct patients across them.
